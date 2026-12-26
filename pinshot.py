@@ -22,6 +22,9 @@ def capture():
     output = next((m for m in monitors if m["focused"]), None)
     if not output:
         raise RuntimeError("No focused display.")
+    # grim can wait indefinitely for a frame from a sleeping output.
+    if output.get("dpmsStatus") is False:
+        raise RuntimeError("Wake the focused display before capturing.")
     display = Gdk.Display.get_default()
     for i in range(display.get_n_monitors()):
         monitor = display.get_monitor(i)
