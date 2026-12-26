@@ -195,7 +195,7 @@ class Editor {
     // Original pixels, cached dimmed/preview background, and paint buffer.
     Surface screen, base, frame;
     RECT crop{}, view{};
-    POINT start{};
+    POINT start{}, end{};
     bool editing = false, selecting = false, copyFailed = false;
     float ui = 1, radius = 17, scale = 1;
     std::vector<PointF> points;
@@ -257,9 +257,30 @@ class Editor {
     }
 
     void paint() {
+        // rcPaint alone spans the whole selection when two edges move.
+        // Preserve the individual strips for the offscreen blits as well.
+        struct {
+            RGNDATAHEADER header;
+            RECT rects[16];
+        } damage{};
+        HRGN region = CreateRectRgn(0, 0, 0, 0);
+        bool split = region && GetUpdateRgn(window, region, FALSE) == COMPLEXREGION &&
+                     GetRegionData(region, sizeof(damage), reinterpret_cast<RGNDATA *>(&damage)) &&
+                     damage.header.nCount <= ARRAYSIZE(damage.rects);
+        if (region)
+            DeleteObject(region);
         PAINTSTRUCT ps;
         HDC dc = BeginPaint(window, &ps);
-        RECT d = ps.rcPaint;
+        if (split) {
+            for (DWORD i = 0; i < damage.header.nCount; ++i)
+                paintArea(dc, damage.rects[i]);
+        } else if (!IsRectEmpty(&ps.rcPaint)) {
+            paintArea(dc, ps.rcPaint);
+        }
+        EndPaint(window, &ps);
+    }
+
+    void paintArea(HDC dc, RECT d) {
         BitBlt(frame.dc, d.left, d.top, width(d), height(d), base.dc, d.left, d.top, SRCCOPY);
         if (selecting) {
             RECT area;
@@ -290,7 +311,6 @@ class Editor {
             }
         }
         BitBlt(dc, d.left, d.top, width(d), height(d), frame.dc, d.left, d.top, SRCCOPY);
-        EndPaint(window, &ps);
     }
 
     void edit(RECT selection) {
@@ -334,7 +354,8 @@ class Editor {
     }
 
     void redrawBar() {
-        RECT area{0, LONG(barY()) - 2, screen.w, screen.h};
+        RECT area{LONG(barX()) - 2, LONG(barY()) - 2, LONG(barX() + 364 * ui) + 3,
+                  LONG(barY() + 54 * ui) + 3};
         InvalidateRect(window, &area, FALSE);
     }
 
@@ -364,7 +385,7 @@ class Editor {
     void down(POINT p) {
         SetCapture(window);
         if (!editing) {
-            start = p;
+            start = end = p;
             crop = {p.x, p.y, p.x, p.y};
             selecting = true;
             InvalidateRect(window, nullptr, FALSE);
@@ -393,16 +414,28 @@ class Editor {
         if (selecting) {
             p.x = std::clamp<LONG>(p.x, 0, screen.w);
             p.y = std::clamp<LONG>(p.y, 0, screen.h);
-            RECT old = crop;
+            // Sweep the vertical edge first, then the horizontal edge. This
+            // also covers drags that cross the anchor or collapse to a line.
+            auto sweep = [&](POINT a, POINT b) {
+                RECT area{std::min(a.x, b.x), std::min(a.y, b.y), std::max(a.x, b.x),
+                          std::max(a.y, b.y)};
+                int pad = int(std::ceil(ui)) + 2;
+                InflateRect(&area, pad, pad);
+                InvalidateRect(window, &area, FALSE);
+            };
+            if (p.x != end.x)
+                sweep({end.x, start.y}, {p.x, end.y});
+            if (p.y != end.y)
+                sweep({start.x, end.y}, p);
+            end = p;
             crop = {std::min(p.x, start.x), std::min(p.y, start.y), std::max(p.x, start.x),
                     std::max(p.y, start.y)};
-            RECT area;
-            UnionRect(&area, &old, &crop);
-            InflateRect(&area, 4, 4);
-            InvalidateRect(window, &area, FALSE);
         } else if (drag >= 0) {
+            auto next = clamp(coords(p) + offset);
+            if (next.X == points[drag].X && next.Y == points[drag].Y)
+                return;
             redrawBadge(points[drag]);
-            points[drag] = clamp(coords(p) + offset);
+            points[drag] = next;
             redrawBadge(points[drag]);
         } else if (hover != hit(p)) {
             hover = hit(p);
