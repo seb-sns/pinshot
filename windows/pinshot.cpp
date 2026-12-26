@@ -113,11 +113,17 @@ void label(Graphics &g, RectF rect, const wchar_t *value, Color color) {
     g.DrawString(value, -1, &font, rect, &format, &brush);
 }
 
+// A crop can occupy just part of a monitor-sized, top-down DIB.
+struct ImageView {
+    BYTE *pixels;
+    int w, h, stride;
+};
+
 // Encode the clipboard image before opening the clipboard. Applications such as
 // chat clients can request PNG, while desktop apps can use the native DIB.
-HGLOBAL encodePng(Surface &image) {
+HGLOBAL encodePng(ImageView image) {
     const CLSID png = {0x557cf406, 0x1a04, 0x11d3, {0x9a, 0x73, 0, 0, 0xf8, 0x1e, 0xf3, 0x2e}};
-    Bitmap bitmap(image.w, image.h, image.w * 4, PixelFormat32bppRGB, image.pixels);
+    Bitmap bitmap(image.w, image.h, image.stride, PixelFormat32bppRGB, image.pixels);
     IStream *stream = nullptr;
     if (FAILED(CreateStreamOnHGlobal(nullptr, FALSE, &stream)))
         return nullptr;
@@ -131,7 +137,7 @@ HGLOBAL encodePng(Surface &image) {
     return nullptr;
 }
 
-HGLOBAL encodeDib(Surface &image) {
+HGLOBAL encodeDib(ImageView image) {
     const size_t stride = image.w * 4;
     HGLOBAL data = GlobalAlloc(GMEM_MOVEABLE, sizeof(BITMAPINFOHEADER) + stride * image.h);
     auto header = static_cast<BITMAPINFOHEADER *>(GlobalLock(data));
@@ -148,7 +154,7 @@ HGLOBAL encodeDib(Surface &image) {
     // Some paste targets interpret the unused byte of BI_RGB as alpha.
     auto row = reinterpret_cast<DWORD *>(header + 1);
     for (int y = image.h - 1; y >= 0; --y, row += image.w) {
-        auto source = reinterpret_cast<const DWORD *>(image.pixels + y * stride);
+        auto source = reinterpret_cast<const DWORD *>(image.pixels + size_t(y) * image.stride);
         for (int x = 0; x < image.w; ++x)
             row[x] = source[x] | 0xff000000;
     }
@@ -156,7 +162,7 @@ HGLOBAL encodeDib(Surface &image) {
     return data;
 }
 
-bool copyImage(HWND window, Surface &image) {
+bool copyImage(HWND window, ImageView image) {
     GdiFlush();
     UINT format = RegisterClipboardFormatW(L"PNG");
     HGLOBAL png = encodePng(image), dib = encodeDib(image);
@@ -317,17 +323,24 @@ class Editor {
     }
 
     void copy() {
-        Surface result(width(crop), height(crop));
-        if (result.previous &&
-            BitBlt(result.dc, 0, 0, result.w, result.h, screen.dc, crop.left, crop.top, SRCCOPY)) {
-            {
-                Graphics g(result.dc);
-                drawLabels(g, 1, 0, 0, {0, 0, result.w, result.h});
-            }
-            if (copyImage(window, result)) {
-                DestroyWindow(window);
+        int w = width(crop), h = height(crop);
+        int stride = screen.w * 4;
+        ImageView image{screen.pixels + size_t(crop.top) * stride + crop.left * 4, w, h, stride};
+        if (!points.empty()) {
+            // Paint always rebuilds dirty pixels from base. Borrow its scratch
+            // buffer for annotations, keeping the original intact for retries.
+            if (!BitBlt(frame.dc, 0, 0, w, h, screen.dc, crop.left, crop.top, SRCCOPY)) {
+                copyFailed = true;
+                redrawBar();
                 return;
             }
+            Graphics g(frame.dc);
+            drawLabels(g, 1, 0, 0, {0, 0, w, h});
+            image.pixels = frame.pixels;
+        }
+        if (copyImage(window, image)) {
+            DestroyWindow(window);
+            return;
         }
         copyFailed = true;
         redrawBar();
