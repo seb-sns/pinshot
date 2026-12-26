@@ -5,11 +5,30 @@ from unittest.mock import patch
 
 import cairo
 
-from pinshot import Editor, Gdk, Shot, badge, crop
+from pinshot import Editor, Gdk, Shot, badge, capture, crop
 
 
 def surface(width, height):
     return cairo.ImageSurface(cairo.FORMAT_RGB24, width, height)
+
+
+class CaptureTests(unittest.TestCase):
+    @patch("pinshot.subprocess.check_output")
+    @patch("pinshot.Gdk.Display.get_default")
+    def test_sleeping_display_stops_before_capture(self, display, monitors):
+        monitors.return_value = b'[{"focused":true,"dpmsStatus":false}]'
+        with self.assertRaisesRegex(RuntimeError, "Wake"):
+            capture()
+        display.assert_not_called()
+
+    @patch("pinshot.subprocess.check_output")
+    @patch("pinshot.Gdk.Display.get_default")
+    def test_unknown_power_state_still_checks_monitors(self, display, monitors):
+        monitors.return_value = b'[{"focused":true}]'
+        display.return_value.get_n_monitors.return_value = 0
+        with self.assertRaisesRegex(RuntimeError, "locate"):
+            capture()
+        display.assert_called_once()
 
 
 class ShotTests(unittest.TestCase):
