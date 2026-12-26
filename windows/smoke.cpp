@@ -17,7 +17,11 @@ void drag(HWND window, int x, int y, int x2, int y2) {
     SendMessage(window, WM_LBUTTONUP, 0, MAKELPARAM(x2, y2));
 }
 
-void test(bool cancel) {
+enum class Test { Annotated, Plain, Cancel };
+
+void test(HWND background, Test mode) {
+    RedrawWindow(background, nullptr, nullptr, RDW_INVALIDATE | RDW_ALLCHILDREN | RDW_UPDATENOW);
+    Sleep(150);
     DWORD sequence = GetClipboardSequenceNumber();
     STARTUPINFOW startup{};
     startup.cb = sizeof(startup);
@@ -40,21 +44,23 @@ void test(bool cancel) {
     RECT r{};
     GetClientRect(window, &r);
     check(r.right >= 800 && r.bottom >= 600, "display at least 800x600");
-    if (cancel) {
+    if (mode == Test::Cancel) {
         SendMessage(window, WM_KEYDOWN, VK_RETURN, 0);
         SendMessage(window, WM_KEYDOWN, VK_ESCAPE, 0);
     } else {
         drag(window, 500, 400, 100, 100);
-        int x = r.right / 2, y = (r.bottom - GetDpiForWindow(window)) / 2;
-        drag(window, x - 100, y, x - 100, y);
-        drag(window, x - 100, y, x, y);
-        drag(window, x + 100, y, x + 100, y);
-        SendMessage(window, WM_RBUTTONDOWN, 0, MAKELPARAM(x, y));
+        if (mode == Test::Annotated) {
+            int x = r.right / 2, y = (r.bottom - GetDpiForWindow(window)) / 2;
+            drag(window, x - 100, y, x - 100, y);
+            drag(window, x - 100, y, x, y);
+            drag(window, x + 100, y, x + 100, y);
+            SendMessage(window, WM_RBUTTONDOWN, 0, MAKELPARAM(x, y));
+        }
         SendMessage(window, WM_KEYDOWN, VK_RETURN, 0);
     }
     check(WaitForSingleObject(process.hProcess, 5000) == WAIT_OBJECT_0, "app closed");
     CloseHandle(process.hProcess);
-    if (cancel) {
+    if (mode == Test::Cancel) {
         check(sequence == GetClipboardSequenceNumber(), "Esc preserved the clipboard");
         return;
     }
@@ -70,13 +76,19 @@ void test(bool cancel) {
           "native bitmap dimensions");
     auto pixels = reinterpret_cast<DWORD *>(header + 1);
     auto pixel = [pixels](int x, int y) { return pixels[(299 - y) * 400 + x]; };
-    check(pixel(100, 150) == 0xffffffff && pixel(300, 150) == 0xffffffff, "drag and undo");
-    check(pixel(210, 150) == 0xff9cd9cc, "mint badge");
-    bool ink = false;
-    for (int x = 194; x < 206; ++x)
-        if (pixel(x, 150) == 0xff142f37)
-            ink = true;
-    check(ink, "visible number");
+    // A contrasting square on white catches the wrong crop origin or row stride.
+    check(pixel(20, 30) != 0xffffffff && pixel(20, 50) == 0xffffffff, "crop coordinates");
+    if (mode == Test::Plain) {
+        check(pixel(210, 150) == 0xffffffff, "plain crop");
+    } else {
+        check(pixel(100, 150) == 0xffffffff && pixel(300, 150) == 0xffffffff, "drag and undo");
+        check(pixel(210, 150) == 0xff9cd9cc, "mint badge");
+        bool ink = false;
+        for (int x = 194; x < 206; ++x)
+            if (pixel(x, 150) == 0xff142f37)
+                ink = true;
+        check(ink, "visible number");
+    }
     GlobalUnlock(dib);
     CloseClipboard();
 }
@@ -95,10 +107,12 @@ int main(int argc, char **argv) {
                                     r.top, r.right - r.left, r.bottom - r.top, nullptr, nullptr,
                                     GetModuleHandle(nullptr), nullptr);
     check(background, "create test background");
-    UpdateWindow(background);
-    Sleep(150);
-    test(false);
-    test(true);
+    check(CreateWindowW(L"STATIC", L"", WS_CHILD | WS_VISIBLE | SS_BLACKRECT, 115, 125, 10, 10,
+                        background, nullptr, GetModuleHandle(nullptr), nullptr),
+          "create crop marker");
+    test(background, Test::Annotated);
+    test(background, Test::Plain);
+    test(background, Test::Cancel);
     DestroyWindow(background);
     puts("Pinshot Windows smoke test passed");
 }
