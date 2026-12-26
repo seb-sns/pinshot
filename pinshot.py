@@ -122,6 +122,8 @@ class Shot:
             result = cairo.ImageSurface(cairo.FORMAT_RGB24, self.width, self.height)
             self.draw(cairo.Context(result))
         pixels = Gdk.pixbuf_get_from_surface(result, 0, 0, self.width, self.height)
+        # The pixbuf owns its pixels. Release the annotated surface before encoding.
+        del result
         return pixels.save_to_bufferv("png", ["compression"], ["1"])[1]
 
 
@@ -418,6 +420,8 @@ def main():
         raise RuntimeError("Pinshot requires a Wayland compositor with layer shell.")
     monitor, image = capture()
     window = Editor(image)
+    # Let the editor release the monitor-sized capture when a crop replaces it.
+    del image
     Layer.init_for_window(window)
     Layer.set_namespace(window, "pinshot")
     Layer.set_monitor(window, monitor)
