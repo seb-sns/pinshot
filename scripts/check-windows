@@ -1,0 +1,34 @@
+#!/bin/sh
+# Incremental MinGW build. Only --smoke needs Wine and a virtual display.
+set -eu
+case "$*" in
+    "") target=Pinshot ;;
+    --smoke) target=pinshot_smoke ;;
+    *) echo "Usage: $0 [--smoke]" >&2; exit 2 ;;
+esac
+
+cd "$(dirname "$0")/.."
+build=build/windows
+if [ ! -f "$build/Makefile" ] && [ ! -f "$build/build.ninja" ]; then
+    cmake -S windows -B "$build" -DCMAKE_SYSTEM_NAME=Windows \
+        -DCMAKE_CXX_COMPILER=x86_64-w64-mingw32-g++ \
+        -DCMAKE_RC_COMPILER=x86_64-w64-mingw32-windres -DCMAKE_BUILD_TYPE=Release
+fi
+cmake --build "$build" --target "$target"
+[ "$target" = pinshot_smoke ] || exit 0
+
+# Never attach the clipboard-changing test to the user's display or Wine session.
+cd "$build"
+cache="${XDG_CACHE_HOME:-$HOME/.cache}/pinshot"
+umask 077
+mkdir -p "$cache"
+exec 9>"$cache/smoke.lock"
+flock -n 9 || { echo "Pinshot smoke test already running" >&2; exit 1; }
+export WINEPREFIX="$cache/wine" WINEDLLOVERRIDES="mscoree,mshtml,winemenubuilder.exe=d"
+unset WAYLAND_DISPLAY
+export XDG_RUNTIME_DIR="$cache/runtime"
+mkdir -p "$XDG_RUNTIME_DIR"
+xvfb-run -a -s "-screen 0 1280x800x24" sh -ec '
+    trap "wineserver -k 2>/dev/null || true" EXIT
+    timeout 60 wine pinshot_smoke.exe --isolated-desktop
+'

@@ -54,6 +54,18 @@ cp build/windows/Pinshot.exe dist/
 zip -j dist/Pinshot-windows-x64.zip dist/Pinshot.exe
 ```
 
+### Incremental checks on Linux
+
+Run `./scripts/check-windows` for a Release build with CMake and MinGW-w64.
+Keep the toolchain on PATH and reuse `build/windows` between edits. This skips
+packaging and leaves existing files in `dist` alone.
+
+Run `./scripts/check-windows --smoke` for the clipboard and interaction checks.
+This also requires Wine, xvfb-run, xauth, flock and timeout. The script starts
+a virtual X display and reuses a dedicated Wine prefix under
+`${XDG_CACHE_HOME:-$HOME/.cache}/pinshot/wine`. Budget several hundred MiB
+for this cache. It can be removed between test runs.
+
 ### Windows smoke test
 
 Build the optional test with `cmake --build build/windows --config Release --target pinshot_smoke`.
@@ -61,4 +73,4 @@ From the directory containing both executables, run
 `pinshot_smoke.exe --isolated-desktop` on a disposable test desktop at 100% scaling.
 **This test takes over the display and replaces the clipboard.** It launches Pinshot,
 selects a region, moves a number, undoes another, verifies both clipboard formats
-after exit and checks that canceling a second capture preserves the clipboard.
+after exit and checks that canceling another capture preserves the clipboard.
