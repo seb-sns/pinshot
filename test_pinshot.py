@@ -121,7 +121,8 @@ class EditorTests(unittest.TestCase):
             ctx.restore()
             expected = surface(1200, 800)
             e.draw_canvas(e.canvas, cairo.Context(expected))
-            self.assertTrue(frame.get_data() == expected.get_data())
+            # Cairo RGB24 stores one pixel per 32-bit word. Compare without copying.
+            self.assertEqual(frame.get_data().cast("I"), expected.get_data().cast("I"))
 
         e.canvas.queue_draw()
         e.start = e.end = (600, 400)
