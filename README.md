@@ -23,7 +23,10 @@ The Arch Linux dependencies are `python-gobject`, `python-cairo`, `gtk3`,
 `hyprctl` to identify the focused display. Rerun `./install.sh` to update.
 
 Run `/usr/bin/python3 -m unittest -v` to test with synthetic images. The tests
-leave the clipboard untouched.
+leave the clipboard untouched. Without a display, GTK tests are skipped. Run
+`./scripts/test-linux-headless` to include them using GTK 3’s Broadway backend
+and a private socket. Pass a test name to focus on one case, for example
+`./scripts/test-linux-headless test_pinshot.EditorTests.test_partial_redraw_matches_full_frame`.
 
 ## Building the Windows executable
 
